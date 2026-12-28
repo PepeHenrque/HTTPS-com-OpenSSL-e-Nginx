@@ -45,7 +45,7 @@ jobs:
           } > /tmp/openssl_raw.tsv
 
           {
-            printf "PROMPT\tubuntu@linux:~/https-lab\$ \tdocker compose ps --format \"table {{.Name}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}\"\n"
+            printf "PROMPT\tubuntu@linux:~/https-lab\$ \tdocker compose ps\n"
             docker compose ps --format "table {{.Name}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}" | sed 's/^/OUT\t/'
             printf "OUT\t\n"
             printf "PROMPT\tubuntu@linux:~/https-lab\$ \tcurl -i http://localhost:8080\n"
@@ -59,13 +59,11 @@ jobs:
       - name: Capturar screenshots reais no Chromium headless
         run: |
           CHROME=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
-          # 1. Screenshot real da aplicacao HTTPS
           "$CHROME" --headless=new --no-sandbox --disable-gpu --ignore-certificate-errors \
             --window-size=1280,720 \
             --screenshot=evidencias/app_https_localhost_4433.png \
             https://localhost:4433
 
-          # 2. Renderizar os dois outputs reais exatamente como terminal Ubuntu/Linux nativo
           python3 - << 'PYEOF'
           import html
 
@@ -77,34 +75,26 @@ jobs:
                       if raw.startswith("PROMPT\t"):
                           _, prompt, cmd = raw.split("\t", 2)
                           if cmd == "_":
-                              rows.append(f'<div class="line"><span class="p">{html.escape(prompt)}</span><span class="cursor"> </span></div>')
+                              rows.append(f'<div class="line"><span class="p">{html.escape(prompt)}</span><span class="cursor">&nbsp;</span></div>')
                           else:
                               rows.append(f'<div class="line"><span class="p">{html.escape(prompt)}</span><span class="c">{html.escape(cmd)}</span></div>')
                       elif raw.startswith("OUT\t"):
                           out = raw[4:]
                           rows.append(f'<div class="line o">{html.escape(out) if out else "&nbsp;"}</div>')
-              body = "\n".join(rows)
+              body = "".join(rows)
               doc = f"""<!DOCTYPE html>
           <html lang="pt-BR">
           <head>
           <meta charset="UTF-8">
           <style>
             * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-            body {{
+            html, body {{
               background: #0c0c0c;
+              overflow: hidden;
               font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
-              font-size: 14px;
-              line-height: 1.42;
+              font-size: 13.5px;
+              line-height: 1.38;
               color: #d4d4d4;
-              margin: 0;
-              padding: 0;
-            }}
-            .win {{
-              width: 100%;
-              min-height: 100vh;
-              background: #0c0c0c;
-              display: flex;
-              flex-direction: column;
             }}
             .bar {{
               height: 30px;
@@ -112,34 +102,33 @@ jobs:
               border-bottom: 1px solid #333333;
               display: flex;
               align-items: center;
-              padding: 0 12px;
+              padding: 0 14px;
               font-family: "DejaVu Sans", sans-serif;
               font-size: 12px;
               color: #cccccc;
             }}
             .term {{
-              padding: 14px 16px 18px 16px;
-              white-space: pre;
-              flex: 1;
+              padding: 14px 16px 16px 16px;
             }}
-            .line {{ min-height: 1.42em; }}
+            .line {{
+              white-space: pre;
+              height: 18.6px;
+            }}
             .p {{ color: #4ec94e; font-weight: bold; }}
             .c {{ color: #f2f2f2; }}
             .o {{ color: #d4d4d4; }}
             .cursor {{
               display: inline-block;
               width: 8px;
-              height: 15px;
+              height: 14px;
               background: #d4d4d4;
-              vertical-align: text-bottom;
+              vertical-align: middle;
             }}
           </style>
           </head>
           <body>
-            <div class="win">
-              <div class="bar">{html.escape(title)}</div>
-              <div class="term">{body}</div>
-            </div>
+            <div class="bar">{html.escape(title)}</div>
+            <div class="term">{body}</div>
           </body>
           </html>"""
               open(out_html, "w", encoding="utf-8").write(doc)
@@ -149,12 +138,12 @@ jobs:
           PYEOF
 
           "$CHROME" --headless=new --no-sandbox --disable-gpu \
-            --window-size=1180,520 \
+            --window-size=1280,520 \
             --screenshot=evidencias/inspecao_openssl.png \
             file:///tmp/openssl_term.html
 
           "$CHROME" --headless=new --no-sandbox --disable-gpu \
-            --window-size=1180,760 \
+            --window-size=1280,760 \
             --screenshot=evidencias/teste_redirecionamento_http_https.png \
             file:///tmp/redirect_term.html
 
@@ -170,5 +159,5 @@ jobs:
           git config user.email "ph95583@gmail.com"
           git add evidencias/app_https_localhost_4433.png evidencias/teste_redirecionamento_http_https.png evidencias/inspecao_openssl.png certs/server.crt
           git status
-          git diff --cached --quiet || git commit -m "docs: atualiza prints em estilo fiel de terminal Linux [skip ci]"
+          git diff --cached --quiet || git commit -m "docs: ajusta enquadramento dos prints de terminal [skip ci]"
           git push origin main
