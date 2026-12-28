@@ -1,0 +1,159 @@
+name: Gerar Evidencias HTTPS (Docker + OpenSSL + Nginx)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/evidencias.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  run-lab:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Gerar certificado autoassinado e chave privada com OpenSSL
+        run: |
+          mkdir -p certs evidencias
+          openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+            -keyout certs/server.key \
+            -out certs/server.crt \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          ls -la certs/
+
+      - name: Inspecionar certificado OpenSSL
+        run: |
+          {
+            echo "ubuntu@runner:~/https-lab$ openssl x509 -in certs/server.crt -noout -subject -issuer -dates -ext subjectAltName"
+            openssl x509 -in certs/server.crt -noout -subject -issuer -dates -ext subjectAltName
+            echo ""
+            echo "ubuntu@runner:~/https-lab$ openssl version"
+            openssl version
+          } > /tmp/openssl_inspect.txt
+          cat /tmp/openssl_inspect.txt
+
+      - name: Subir container Nginx com Docker Compose
+        run: |
+          docker compose up -d --build
+          sleep 4
+          docker compose ps
+          docker compose logs nginx
+
+      - name: Testar redirecionamento HTTP -> HTTPS e resposta HTTPS
+        run: |
+          {
+            echo "ubuntu@runner:~/https-lab$ docker compose ps"
+            docker compose ps
+            echo ""
+            echo "ubuntu@runner:~/https-lab$ curl -i http://localhost:8080"
+            curl -sS -i http://localhost:8080
+            echo ""
+            echo "ubuntu@runner:~/https-lab$ curl -k https://localhost:4433"
+            curl -sS -k https://localhost:4433
+          } > /tmp/redirect_test.txt
+          cat /tmp/redirect_test.txt
+
+      - name: Testar negociacao TLS com OpenSSL s_client
+        run: |
+          {
+            echo ""
+            echo "ubuntu@runner:~/https-lab$ openssl s_client -connect localhost:4433 -servername localhost"
+            echo | openssl s_client -connect localhost:4433 -servername localhost 2>&1 | grep -E "depth=|verify|subject=|issuer=|New, TLS|Protocol|Cipher|Verify return code" | head -n 12
+          } >> /tmp/openssl_inspect.txt
+          cat /tmp/openssl_inspect.txt
+
+      - name: Capturar screenshot real do navegador em https://localhost:4433
+        run: |
+          CHROME=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
+          if [ -z "$CHROME" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq chromium-browser || sudo apt-get install -y -qq chromium
+            CHROME=$(command -v chromium || command -v chromium-browser)
+          fi
+          echo "Using browser: $CHROME"
+          "$CHROME" --headless=new --no-sandbox --disable-gpu --ignore-certificate-errors \
+            --window-size=1280,720 \
+            --screenshot=evidencias/app_https_localhost_4433.png \
+            https://localhost:4433
+          ls -la evidencias/app_https_localhost_4433.png
+
+      - name: Renderizar evidencias reais do terminal em PNG
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - << 'PYEOF'
+          from PIL import Image, ImageDraw, ImageFont
+          import os, textwrap
+
+          font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+          font_bold_path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+          font = ImageFont.truetype(font_path, 15)
+          font_bold = ImageFont.truetype(font_bold_path, 15)
+          font_title = ImageFont.truetype(font_bold_path, 14)
+
+          def render_terminal(txt_path, out_png, title):
+              raw_lines = open(txt_path, "r", encoding="utf-8", errors="replace").read().splitlines()
+              lines = []
+              for ln in raw_lines:
+                  ln = ln.replace("\r", "")
+                  if ln.startswith("ubuntu@runner:"):
+                      lines.append(("prompt", ln))
+                  elif len(ln) > 110:
+                      for part in textwrap.wrap(ln, width=110, break_long_words=False):
+                          lines.append(("out", part))
+                  else:
+                      lines.append(("out", ln))
+
+              line_h = 22
+              width = 1180
+              height = max(320, 68 + len(lines) * line_h + 24)
+              img = Image.new("RGB", (width, height), (24, 26, 31))
+              draw = ImageDraw.Draw(img)
+
+              draw.rectangle([0, 0, width, 40], fill=(33, 37, 43))
+              draw.ellipse([16, 13, 28, 25], fill=(255, 95, 86))
+              draw.ellipse([36, 13, 48, 25], fill=(255, 189, 46))
+              draw.ellipse([56, 13, 68, 25], fill=(39, 201, 63))
+              draw.text((84, 11), title, fill=(205, 212, 220), font=font_title)
+
+              y = 56
+              for kind, text in lines:
+                  if kind == "prompt" and "$ " in text:
+                      p, cmd = text.split("$ ", 1)
+                      draw.text((22, y), p + "$ ", fill=(152, 195, 121), font=font_bold)
+                      pw = draw.textlength(p + "$ ", font=font_bold)
+                      draw.text((22 + pw, y), cmd, fill=(235, 239, 244), font=font)
+                  else:
+                      color = (171, 178, 191)
+                      if "301 Moved" in text or "Location:" in text or "https://" in text:
+                          color = (229, 192, 123)
+                      elif "<h1>" in text or "subject=" in text or "issuer=" in text:
+                          color = (97, 175, 239)
+                      draw.text((22, y), text, fill=color, font=font)
+                  y += line_h
+
+              img.save(out_png, "PNG")
+              print("Saved:", out_png)
+
+          render_terminal("/tmp/openssl_inspect.txt", "evidencias/inspecao_openssl.png", "Terminal Ubuntu (GitHub Actions) — Inspecao OpenSSL & TLS")
+          render_terminal("/tmp/redirect_test.txt", "evidencias/teste_redirecionamento_http_https.png", "Terminal Ubuntu (GitHub Actions) — Teste Docker, HTTP->HTTPS (301) e HTTPS")
+          PYEOF
+
+      - name: Encerrar container e remover chave privada
+        if: always()
+        run: |
+          docker compose down || true
+          rm -f certs/server.key
+
+      - name: Publicar evidencias no repositorio
+        run: |
+          git config user.name "Pedro Henrique"
+          git config user.email "ph95583@gmail.com"
+          git add evidencias/app_https_localhost_4433.png evidencias/teste_redirecionamento_http_https.png evidencias/inspecao_openssl.png certs/server.crt
+          git status
+          git diff --cached --quiet || git commit -m "docs: adiciona capturas reais de execucao do laboratorio HTTPS [skip ci]"
+          git push origin main
